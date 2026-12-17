@@ -8,10 +8,20 @@ using MelonLoader;
 using RumbleModdingAPI.RMAPI;
 using System.Collections;
 using System.Text.RegularExpressions;
+using Il2CppRUMBLE.Environment;
+using Il2CppRUMBLE.Managers;
+using Il2CppRUMBLE.Players;
+using Il2CppRUMBLE.Slabs.Forms;
+using Il2CppSystem;
+using UIFramework;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.Playables;
+using Array = System.Array;
+using Char = System.Char;
+using Object = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(AutomaticInviter.Core), "AutomaticInviter", "2.0.3", "Orangenal", null)]
+[assembly: MelonInfo(typeof(AutomaticInviter.Core), "AutomaticInviter", "2.1.0", "Orangenal", null)]
 [assembly: MelonGame("Buckethead Entertainment", "RUMBLE")]
 
 namespace AutomaticInviter
@@ -25,25 +35,51 @@ namespace AutomaticInviter
         private static string[] CodesList;
         private static string CodesListPath = "UserData/AutomaticInviter/FriendCodes.txt";
         internal static MelonLogger.Instance loggerInstance;
-        private bool autoInvite = false;
-        private AssetBundle assetBundle = null;
         public static string invokedFind = null;
         private static object inviteListByCodeCoroutine = null;
         internal static object waitingCoroutine = null;
         internal static string currentScene = "Loader";
+        private static GameObject optionsSlab;
+        private float optionsOpened;
+
+        private MelonPreferences_Category melPrefCat; // shut up I'm lazy
+        internal static MelonPreferences_Entry<bool> reInvite;
+        private MelonPreferences_Entry<bool> autoInvite; // TODO: Make these enums to specify between private-only and always on.
+        private const string USER_DATA = "UserData/AutomaticInviter/";
+        private const string CONFIG_FILE = "config.cfg";
 
         private static Dictionary<string, UserData> codeCache = new();
 
         public override void OnInitializeMelon()
         {
+            // MelonPrefencececcs
+            melPrefCat = MelonPreferences.CreateCategory("AutomaticInviter", "Automatic Inviter");
+            if (!Directory.Exists(USER_DATA))
+                Directory.CreateDirectory(USER_DATA);
+
+            melPrefCat.SetFilePath(Path.Combine(USER_DATA, CONFIG_FILE));
+            autoInvite = melPrefCat.CreateEntry("AutoInvite", false, "Auto-invite on park open",
+                "When checked, everyone on your list automatically gets invited when you host a park.");
+            reInvite = melPrefCat.CreateEntry("ReInvite", false, "Reinvite leavers",
+                "When checked, anyone who leaves your park will automatically get an invite to rejoin.");
+            
+            autoInvite.OnEntryValueChanged.Subscribe((oldVal, newVal) => SetSlider(1, newVal));
+            reInvite.OnEntryValueChanged.Subscribe((oldVal, newVal) => SetSlider(2, newVal));
+
+            UI.RegisterMelon(this, melPrefCat);
+            
             Actions.onMapInitialized += OnMapInitialised;
             InitFiles();
             loggerInstance = LoggerInstance;
-            assetBundle = AssetBundles.LoadAssetBundleFromStream(this, "AutomaticInviter.autoinvite");
 
             loggerInstance.Msg("Initialised.");
         }
 
+        private void SetSlider(int childNum, bool enabled)
+        {
+            if (optionsSlab && optionsSlab.active)
+                optionsSlab.transform.GetChild(childNum).GetComponentInChildren<InteractionSlider>().SetStep(enabled ? 1 : 0);
+        }
 
         // Used for debugging so I don't have to go in headset
         #if DEBUG
@@ -127,7 +163,7 @@ namespace AutomaticInviter
                 return;
             }
             UserData friendData = new UserData(masterID, titleID, username);
-            optionsPage.Initialize(friendData);
+            optionsPage.Initialize(friendData, false);
             optionsPage.inviteButton.onPressed.Invoke();
         }
 
@@ -138,7 +174,7 @@ namespace AutomaticInviter
                 loggerInstance.Error("Options page is null!");
                 return;
             }
-            optionsPage.Initialize(userData);
+            optionsPage.Initialize(userData, false);
             optionsPage.inviteButton.onPressed.Invoke();
         }
 
@@ -152,9 +188,14 @@ namespace AutomaticInviter
             invokedFind = code;
         }
 
-        private void OnStep(int step) // Sets the variable for the slider on the park board (gym)
+        private void OnAutoInviteStep(int step) // Sets the variable for the slider on the park board (gym)
         {
-            autoInvite = step == 1;
+            autoInvite.Value = step == 1;
+        }
+        
+        private void OnReInviteStep(int step) // Sets the variable for the slider on the park board (gym)
+        {
+            reInvite.Value = step == 1;
         }
 
         public override void OnSceneWasUnloaded(int buildIndex, string sceneName) // Clear things up
@@ -178,47 +219,100 @@ namespace AutomaticInviter
             currentScene = sceneName;
             if (sceneName == "Gym")
             {
-                autoInvite = false;
+                autoInvite.Value = false;
+
+                if (!optionsSlab)
+                {
+                    optionsSlab = GameObject.Instantiate(GameObjects.Gym.INTERACTABLES.Notifications
+                        .NotificationSlabOther.NotificationSlab.GetGameObject());
+                    optionsSlab.name = "Automatic Inviter Options";
+
+                    optionsSlab.transform.rotation = Quaternion.Euler(0, 225, 0);
+                    
+                    optionsSlab.transform.GetChild(0).gameObject.SetActive(true);
+                    optionsSlab.transform.GetChild(0).GetChild(0).gameObject.SetActive(true);
+                    optionsSlab.transform.GetChild(0).GetChild(0).GetChild(5).gameObject.SetActive(true);
+
+                    GameObject InfoText = optionsSlab.transform.GetChild(0).GetChild(0).GetChild(5).GetChild(1).gameObject;
+                    GameObject ExitText = optionsSlab.transform.GetChild(0).GetChild(0).GetChild(5).GetChild(0).gameObject;
+                    ExitText.SetActive(false);
+                    
+                    Component.Destroy(optionsSlab.transform.GetChild(0).GetChild(0).gameObject.GetComponent<DisposableObject>());
+
+                    InfoText.GetComponent<TextMeshPro>().m_text = "Auto-invite on open?\n\n\n<size=8>Re-invite players leaving?\n\n\n\nClose";
+                    
+                    GameObject AutoInviteSlider = GameObject.Instantiate(GameObjects.Gym.INTERACTABLES.Parkboard.RotatingScreen.HostPanel.DoorPilicy.InteractionSliderHorizontalGrip.GetGameObject(), optionsSlab.transform, false);
+                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().SetStep(autoInvite.Value ? 1 : 0);
+                    UnityAction<int> autoInviteStepReachedAction = DelegateSupport.ConvertDelegate<UnityAction<int>>(OnAutoInviteStep);
+                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().onStepReached.AddListener(autoInviteStepReachedAction);
+                    AutoInviteSlider.transform.localRotation = Quaternion.Euler(90, 0, 0);
+                    AutoInviteSlider.transform.localPosition = new(0.0899f, 0.1884f, 0);
+                    
+                    GameObject ReInviteSlider = GameObject.Instantiate(GameObjects.Gym.INTERACTABLES.Parkboard.RotatingScreen.HostPanel.DoorPilicy.InteractionSliderHorizontalGrip.GetGameObject(), optionsSlab.transform, false);
+                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().SetStep(autoInvite.Value ? 1 : 0);
+                    UnityAction<int> reInviteStepReachedAction = DelegateSupport.ConvertDelegate<UnityAction<int>>(OnReInviteStep);
+                    ReInviteSlider.GetComponentInChildren<InteractionSlider>().onStepReached.AddListener(reInviteStepReachedAction);
+                    ReInviteSlider.transform.localRotation = Quaternion.Euler(90, 0, 0);
+                    ReInviteSlider.transform.localPosition = new(0.0899f, -0.0585f, 0);
+
+                    optionsSlab.transform.position = new(14.0953f, 1.6722f, -0.4294f);
+
+                    GameObject closeButton = Create.NewButton();
+                    closeButton.transform.SetParent(optionsSlab.transform, false);
+                    closeButton.transform.localRotation = Quaternion.Euler(90, 0, 0);
+                    closeButton.transform.localPosition = new(0.034f, -0.354f, -0.005f);
+                    
+                    closeButton.GetComponentInChildren<InteractionButton>().onPressed.AddListener(new System.Action(() =>
+                    {
+                        if (Time.time - optionsOpened < 0.25f)
+                            optionsSlab.SetActive(false);
+                    }));
+                    
+                    GameObject.DontDestroyOnLoad(optionsSlab);
+                }
                 
-                // Set up the park board slider
+                optionsSlab.SetActive(false);
+                
+                // Set up the options slab button
                 GameObject HostPanel = GameObjects.Gym.INTERACTABLES.Parkboard.RotatingScreen.HostPanel.GetGameObject();
                 GameObject DoorPilicy = HostPanel.transform.GetChild(1).gameObject;
                 GameObject JoinInviteSetting = GameObject.Instantiate(DoorPilicy, DoorPilicy.transform.parent, true);
-                JoinInviteSetting.name = "AutoInvite Pilicy";
+                JoinInviteSetting.name = "AutoInvite Pilicy"; // TODO: Call this something better
 
                 Vector3 pos = DoorPilicy.transform.position;
                 Quaternion rot = DoorPilicy.transform.rotation;
 
                 JoinInviteSetting.transform.position = pos - new Vector3(0, 0.729f, 0);
                 JoinInviteSetting.transform.rotation = rot;
-                JoinInviteSetting.transform.GetChild(1).GetComponentInChildren<TextMeshPro>().text = "Auto invite on open?";
+                JoinInviteSetting.transform.GetChild(1).GetComponentInChildren<TextMeshPro>().text = "Automatic Inviter Settings"; // TODO: don't word wrap or something
 
-                InteractionSlider slider = JoinInviteSetting.transform.GetChild(2).GetChild(8).GetComponent<InteractionSlider>();
+                GameObject icons = JoinInviteSetting.transform.GetChild(1).gameObject;
 
-                Il2CppSystem.Action<int> action = new System.Action<int>((int step) =>
+                for (int i = 1; i < icons.transform.childCount; i++)
                 {
-                    autoInvite = step == 1;
-                });
-                UnityAction<int> stepReachedAction = DelegateSupport.ConvertDelegate<UnityAction<int>>(OnStep);
-                slider.onStepReached.AddListener(stepReachedAction);
+                    GameObject.Destroy(icons.transform.GetChild(i).gameObject); // Destroy icons
+                }
+                GameObject.Destroy(JoinInviteSetting.transform.GetChild(2).gameObject); // Destroy slider
 
-                GameObject imageLeft = JoinInviteSetting.transform.GetChild(1).GetChild(1).gameObject;
-                GameObject imageRight = JoinInviteSetting.transform.GetChild(1).GetChild(4).gameObject;
-
-                imageLeft.transform.localScale = new Vector3(0.075f, 0.075f, 0.075f);
-                imageRight.transform.localScale = new Vector3(0.075f, 0.075f, 0.075f);
-
-                Texture2D cross = assetBundle.LoadAsset<Texture2D>("cross");
-                Texture2D checkmark = assetBundle.LoadAsset<Texture2D>("checkmark");
-
-                imageLeft.GetComponent<MeshRenderer>().material.SetTexture("_Texture", cross);
-                imageRight.GetComponent<MeshRenderer>().material.SetTexture("_Texture", checkmark);
-
+                GameObject button = Create.NewButton();
+                button.transform.SetParent(JoinInviteSetting.transform, false);
+                button.transform.localPosition = new(0, -0.15f, 0.02f);
+                button.transform.localRotation = Quaternion.Euler(90, 180, 0);
+                
+                button.GetComponentInChildren<InteractionButton>().onPressed.AddListener(new System.Action(() =>
+                {
+                    optionsSlab.SetActive(true);
+                    optionsOpened = Time.time;
+                    
+                    optionsSlab.transform.GetChild(1).GetComponentInChildren<InteractionSlider>().SetStep(autoInvite.Value ? 1 : 0);
+                    optionsSlab.transform.GetChild(2).GetComponentInChildren<InteractionSlider>().SetStep(reInvite.Value ? 1 : 0);
+                }));
+                
                 HostPanel.transform.position += new Vector3(0, 0.1f, 0);
                 HostPanel.transform.GetChild(0).localPosition -= new Vector3(0, 0.1f, 0); // Put that back right now!
                 DoorPilicy.transform.GetChild(0).GetChild(0).localPosition += new Vector3(0.02f, 0, 0);
                 DoorPilicy.transform.GetChild(0).GetChild(0).localScale -= new Vector3(0, 0.01f, 0);
-
+                
                 for (int i = 1; i < HostPanel.transform.GetChild(2).GetChild(0).childCount; i++)
                 {
                     Transform thisChild = HostPanel.transform.GetChild(2).GetChild(0).GetChild(i);
@@ -284,7 +378,7 @@ namespace AutomaticInviter
                 return;
             }
 
-            if (autoInvite)
+            if (autoInvite.Value)
             {
                 loggerInstance.Msg("Inviting people...");
                 if (usernameList.Length >= 1)
@@ -387,6 +481,10 @@ namespace AutomaticInviter
                             loggerInstance.Msg($"Inviting {friend.PublicName}");
                             InvitePerson(friend.PlayFabMasterId, friend.PlayFabTitleId, friend.PublicName, optionsPage);
                         }
+                        else
+                        {
+                            loggerInstance.Msg($"{friend.PublicName} is already here. Skipping.");
+                        }
                     }
                 }
             }
@@ -441,6 +539,8 @@ namespace AutomaticInviter
                 }
                 if (Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == masterID).Count() != 0)
                 {
+                    Player player = Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == masterID).FirstOrDefault();
+                    loggerInstance.Msg($"Player {player.Data.GeneralData.PublicUsername} ({masterID}) is already here. Skipping.");
                     continue; // Don't need to invite someone who's already here
                 }
                 System.Collections.Generic.IEnumerable<GetFriendsResult> friendsWithID = friends.ToArray().Where(friend => friend.PlayFabMasterId == masterID);
@@ -523,6 +623,7 @@ namespace AutomaticInviter
             else
             {
                 loggerInstance.Error("Users cannot be invited in scene \"" + currentScene + '"');
+                inviteListByCodeCoroutine = null;
                 yield break;
             }
             FindUser findUser = friendScreen.GetComponent<FindUser>();
@@ -537,7 +638,7 @@ namespace AutomaticInviter
                     {
                         InvitePerson(userData, optionsPage);
                     }
-                    inviteListByCodeCoroutine = null;
+                    
                     continue;
                 }
                 loggerInstance.Msg($"Finding player with friend code (Player ID): {code}");
@@ -565,7 +666,7 @@ namespace AutomaticInviter
                 yield return null;
             }
 
-            if (count == 5000)
+            if (count >= 5000)
             {
                 loggerInstance.Warning("Search for user timed out");
                 yield break;
@@ -573,12 +674,13 @@ namespace AutomaticInviter
 
             if (Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == playerTag.UserData.playFabMasterId).Count() != 0)
             {
+                loggerInstance.Msg($"User with code {code} is already in the park. Skipping them.");
                 yield break;
             }
 
             Core.codeCache.Add(code, playerTag.UserData);
 
-            options.Initialize(playerTag.UserData);
+            options.Initialize(playerTag.UserData, false);
             loggerInstance.Msg($"Inviting player with friend code (Player ID): {code}");
             InvitePerson(playerTag.UserData, options);
             yield break;
@@ -604,11 +706,13 @@ namespace AutomaticInviter
                 else
                 {
                     Core.loggerInstance.Error("Users cannot be invited in scene \"" + Core.currentScene + '"');
+                    Core.invokedFind = null;
                     return;
                 }
                 if (optionsObject == null)
                 {
                     Core.loggerInstance.Error("Cannot find settings page object!");
+                    Core.invokedFind = null;
                     return;
                 }
 
@@ -616,6 +720,7 @@ namespace AutomaticInviter
                 if (options == null)
                 {
                     Core.loggerInstance.Error("Cannot find options page!");
+                    Core.invokedFind = null;
                     return;
                 }
 
@@ -629,6 +734,29 @@ namespace AutomaticInviter
                 }
                 Core.invokedFind = null;
             }
+        }
+    }
+    
+    [HarmonyPatch(typeof(ParkInstance), nameof(ParkInstance.OnPlayerLeftRoom))] // TODO: Add option to reinvite / autoinvite on party leave / join
+    public class PlayerLeavePatch
+    {
+        public static void Postfix(Il2CppPhoton.Realtime.Player otherPlayer)
+        {
+            if (!Core.reInvite.Value || !Calls.Players.IsHost()) return; // We don't care.
+            
+            UserData userData = UserDataManager.FetchUserData(otherPlayer.UserId);
+            Core.loggerInstance.Msg(userData.publicName + $"({otherPlayer.UserId}) left the park. Reinviting them.");
+            
+            OptionsPage optionsPage = GameObjects.Park.INTERACTABLES.Telephone20REDUXspecialedition.SettingsScreen
+                .GetGameObject().GetComponent<OptionsPage>();
+            
+            if (optionsPage == null)
+            {
+                Core.loggerInstance.Error("Cannot find settings page object!");
+                return;
+            }
+            
+            Core.InvitePerson(userData.playFabMasterId, userData.playFabTitleId, userData.publicName, optionsPage);
         }
     }
 }

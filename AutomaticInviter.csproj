@@ -13,9 +13,6 @@
 		<LangVersion>latest</LangVersion>
 		<ImplicitUsings>enable</ImplicitUsings>
 	</PropertyGroup>
-	<ItemGroup>
-	  <None Remove="Resources\autoinvite" />
-	</ItemGroup>
 
 	<ItemGroup>
 		<Reference Include="Assembly-CSharp">
@@ -173,6 +170,9 @@
 		</Reference>
 		<Reference Include="RumbleModdingAPI">
 		  <HintPath>/drive2/SteamLibrary/steamapps/common/RUMBLE\Mods\RumbleModdingAPI.dll</HintPath>
+		</Reference>
+		<Reference Include="UIFramework">
+		  <HintPath>..\..\..\..\..\..\drive2\SteamLibrary\steamapps\common\RUMBLE\Mods\UIFramework.dll</HintPath>
 		</Reference>
 		<Reference Include="Unity.Burst">
 			<HintPath>/drive2/SteamLibrary/steamapps/common/RUMBLE\MelonLoader\Il2CppAssemblies\Unity.Burst.dll</HintPath>
