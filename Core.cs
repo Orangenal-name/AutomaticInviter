@@ -534,6 +534,11 @@ namespace AutomaticInviter
                 yield break;
             }
             FindUser findUser = friendScreen.GetComponent<FindUser>();
+            
+            for (int i = 1; i <= 8; i++) // Clear the code in case numbers are already there
+            {
+                findUser.OnBackspacePressed();
+            }
 
             foreach (string code in codes)
             {
