@@ -8,10 +8,11 @@ using MelonLoader;
 using RumbleModdingAPI.RMAPI;
 using System.Collections;
 using System.Text.RegularExpressions;
+using Il2CppRUMBLE.Players;
 using UnityEngine;
 using UnityEngine.Events;
 
-[assembly: MelonInfo(typeof(AutomaticInviter.Core), "AutomaticInviter", "2.0.3", "Orangenal", null)]
+[assembly: MelonInfo(typeof(AutomaticInviter.Core), "AutomaticInviter", "2.0.5", "Orangenal", null)]
 [assembly: MelonGame("Buckethead Entertainment", "RUMBLE")]
 
 namespace AutomaticInviter
@@ -74,7 +75,7 @@ namespace AutomaticInviter
                 InviteListByMasterID(IDList, options);
             if (CodesList.Length >= 1 && inviteListByCodeCoroutine == null)
                 inviteListByCodeCoroutine = MelonCoroutines.Start(InviteListByFriendCode(CodesList, options));
-            MelonLogger.Msg("okay done");
+            else MelonLogger.Msg("okay done");
         }
         #endif
 
@@ -127,7 +128,7 @@ namespace AutomaticInviter
                 return;
             }
             UserData friendData = new UserData(masterID, titleID, username);
-            optionsPage.Initialize(friendData);
+            optionsPage.Initialize(friendData, false);
             optionsPage.inviteButton.onPressed.Invoke();
         }
 
@@ -138,7 +139,7 @@ namespace AutomaticInviter
                 loggerInstance.Error("Options page is null!");
                 return;
             }
-            optionsPage.Initialize(userData);
+            optionsPage.Initialize(userData, false);
             optionsPage.inviteButton.onPressed.Invoke();
         }
 
@@ -387,6 +388,10 @@ namespace AutomaticInviter
                             loggerInstance.Msg($"Inviting {friend.PublicName}");
                             InvitePerson(friend.PlayFabMasterId, friend.PlayFabTitleId, friend.PublicName, optionsPage);
                         }
+                        else
+                        {
+                            loggerInstance.Msg($"{friend.PublicName} is already here. Skipping.");
+                        }
                     }
                 }
             }
@@ -441,6 +446,8 @@ namespace AutomaticInviter
                 }
                 if (Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == masterID).Count() != 0)
                 {
+                    Player player = Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == masterID).FirstOrDefault();
+                    loggerInstance.Msg($"Player {player.Data.GeneralData.PublicUsername} ({masterID}) is already here. Skipping.");
                     continue; // Don't need to invite someone who's already here
                 }
                 System.Collections.Generic.IEnumerable<GetFriendsResult> friendsWithID = friends.ToArray().Where(friend => friend.PlayFabMasterId == masterID);
@@ -523,6 +530,7 @@ namespace AutomaticInviter
             else
             {
                 loggerInstance.Error("Users cannot be invited in scene \"" + currentScene + '"');
+                inviteListByCodeCoroutine = null;
                 yield break;
             }
             FindUser findUser = friendScreen.GetComponent<FindUser>();
@@ -537,7 +545,12 @@ namespace AutomaticInviter
                     {
                         InvitePerson(userData, optionsPage);
                     }
-                    inviteListByCodeCoroutine = null;
+                    continue;
+                }
+
+                if (code.Replace("-", "").Replace(" ", "").Length != findUser.requiredNumberAmount)
+                {
+                    loggerInstance.Warning($"Friend code (PlayerID) {code} does not have {findUser.requiredNumberAmount} digits! Skipping.");
                     continue;
                 }
                 loggerInstance.Msg($"Finding player with friend code (Player ID): {code}");
@@ -565,22 +578,26 @@ namespace AutomaticInviter
                 yield return null;
             }
 
-            if (count == 5000)
+            if (count >= 5000)
             {
                 loggerInstance.Warning("Search for user timed out");
+                waitingCoroutine = null;
                 yield break;
             }
 
             if (Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == playerTag.UserData.playFabMasterId).Count() != 0)
             {
+                loggerInstance.Msg($"User with code {code} is already in the park. Skipping them.");
+                waitingCoroutine = null;
                 yield break;
             }
 
             Core.codeCache.Add(code, playerTag.UserData);
 
-            options.Initialize(playerTag.UserData);
+            options.Initialize(playerTag.UserData, false);
             loggerInstance.Msg($"Inviting player with friend code (Player ID): {code}");
             InvitePerson(playerTag.UserData, options);
+            waitingCoroutine = null;
             yield break;
         }
     }
@@ -604,11 +621,13 @@ namespace AutomaticInviter
                 else
                 {
                     Core.loggerInstance.Error("Users cannot be invited in scene \"" + Core.currentScene + '"');
+                    Core.invokedFind = null;
                     return;
                 }
                 if (optionsObject == null)
                 {
                     Core.loggerInstance.Error("Cannot find settings page object!");
+                    Core.invokedFind = null;
                     return;
                 }
 
@@ -616,6 +635,7 @@ namespace AutomaticInviter
                 if (options == null)
                 {
                     Core.loggerInstance.Error("Cannot find options page!");
+                    Core.invokedFind = null;
                     return;
                 }
 
