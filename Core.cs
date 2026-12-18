@@ -7,7 +7,9 @@ using Il2CppTMPro;
 using MelonLoader;
 using RumbleModdingAPI.RMAPI;
 using System.Collections;
+using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
+using Il2CppPhoton.Pun;
 using Il2CppRUMBLE.Environment;
 using Il2CppRUMBLE.Managers;
 using Il2CppRUMBLE.Players;
@@ -41,10 +43,19 @@ namespace AutomaticInviter
         internal static string currentScene = "Loader";
         private static GameObject optionsSlab;
         private float optionsOpened;
+        
+        internal enum SettingsOptions
+        {
+            Disabled = 0,
+            [Display(Name = "Enabled in private parks")]
+            PartialEnabled = 1,
+            [Display(Name = "Always enabled")]
+            Enabled = 2
+        }
 
         private MelonPreferences_Category melPrefCat; // shut up I'm lazy
-        internal static MelonPreferences_Entry<bool> reInvite;
-        private MelonPreferences_Entry<bool> autoInvite; // TODO: Make these enums to specify between private-only and always on.
+        internal static MelonPreferences_Entry<SettingsOptions> reInvite;
+        private MelonPreferences_Entry<SettingsOptions> autoInvite;
         private const string USER_DATA = "UserData/AutomaticInviter/";
         private const string CONFIG_FILE = "config.cfg";
 
@@ -58,9 +69,9 @@ namespace AutomaticInviter
                 Directory.CreateDirectory(USER_DATA);
 
             melPrefCat.SetFilePath(Path.Combine(USER_DATA, CONFIG_FILE));
-            autoInvite = melPrefCat.CreateEntry("AutoInvite", false, "Auto-invite on park open",
+            autoInvite = melPrefCat.CreateEntry("AutoInvite", SettingsOptions.Disabled, "Auto-invite on park open",
                 "When checked, everyone on your list automatically gets invited when you host a park.");
-            reInvite = melPrefCat.CreateEntry("ReInvite", false, "Reinvite leavers",
+            reInvite = melPrefCat.CreateEntry("ReInvite", SettingsOptions.Disabled, "Reinvite leavers",
                 "When checked, anyone who leaves your park will automatically get an invite to rejoin.");
             
             autoInvite.OnEntryValueChanged.Subscribe((oldVal, newVal) => SetSlider(1, newVal));
@@ -75,10 +86,10 @@ namespace AutomaticInviter
             loggerInstance.Msg("Initialised.");
         }
 
-        private void SetSlider(int childNum, bool enabled)
+        private void SetSlider(int childNum, SettingsOptions step)
         {
             if (optionsSlab && optionsSlab.active)
-                optionsSlab.transform.GetChild(childNum).GetComponentInChildren<InteractionSlider>().SetStep(enabled ? 1 : 0);
+                optionsSlab.transform.GetChild(childNum).GetComponentInChildren<InteractionSlider>().SetStep((int)step);
         }
 
         // Used for debugging so I don't have to go in headset
@@ -190,12 +201,12 @@ namespace AutomaticInviter
 
         private void OnAutoInviteStep(int step) // Sets the variable for the slider on the park board (gym)
         {
-            autoInvite.Value = step == 1;
+            autoInvite.Value = (SettingsOptions)step;
         }
         
         private void OnReInviteStep(int step) // Sets the variable for the slider on the park board (gym)
         {
-            reInvite.Value = step == 1;
+            reInvite.Value = (SettingsOptions)step;
         }
 
         public override void OnSceneWasUnloaded(int buildIndex, string sceneName) // Clear things up
@@ -219,8 +230,6 @@ namespace AutomaticInviter
             currentScene = sceneName;
             if (sceneName == "Gym")
             {
-                autoInvite.Value = false;
-
                 if (!optionsSlab)
                 {
                     optionsSlab = GameObject.Instantiate(GameObjects.Gym.INTERACTABLES.Notifications
@@ -239,21 +248,31 @@ namespace AutomaticInviter
                     
                     Component.Destroy(optionsSlab.transform.GetChild(0).GetChild(0).gameObject.GetComponent<DisposableObject>());
 
-                    InfoText.GetComponent<TextMeshPro>().m_text = "Auto-invite on open?\n\n\n<size=8>Re-invite players leaving?\n\n\n\nClose";
+                    InfoText.GetComponent<TextMeshPro>().m_text = "(Off, Private-Only, On)\nAuto-invite on open?\n\n\n<size=8>Re-invite players leaving?\n\n\nClose";
                     
                     GameObject AutoInviteSlider = GameObject.Instantiate(GameObjects.Gym.INTERACTABLES.Parkboard.RotatingScreen.HostPanel.DoorPilicy.InteractionSliderHorizontalGrip.GetGameObject(), optionsSlab.transform, false);
-                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().SetStep(autoInvite.Value ? 1 : 0);
+                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().stepCount = 3;
+                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().SetStep((int)autoInvite.Value);
                     UnityAction<int> autoInviteStepReachedAction = DelegateSupport.ConvertDelegate<UnityAction<int>>(OnAutoInviteStep);
                     AutoInviteSlider.GetComponentInChildren<InteractionSlider>().onStepReached.AddListener(autoInviteStepReachedAction);
                     AutoInviteSlider.transform.localRotation = Quaternion.Euler(90, 0, 0);
-                    AutoInviteSlider.transform.localPosition = new(0.0899f, 0.1884f, 0);
+                    AutoInviteSlider.transform.localPosition = new(0.1599f, 0.1184f, 0);
+                    AutoInviteSlider.transform.GetChild(7).localPosition = new(-0.2345f, 0, 0);
+                    AutoInviteSlider.transform.GetChild(3).localPosition = new(-0.2303f, 0, 0);
+                    GameObject.Instantiate(AutoInviteSlider.transform.GetChild(9).gameObject, AutoInviteSlider.transform).transform.localPosition =
+                        new(-0.232f, 0, 0);
                     
                     GameObject ReInviteSlider = GameObject.Instantiate(GameObjects.Gym.INTERACTABLES.Parkboard.RotatingScreen.HostPanel.DoorPilicy.InteractionSliderHorizontalGrip.GetGameObject(), optionsSlab.transform, false);
-                    AutoInviteSlider.GetComponentInChildren<InteractionSlider>().SetStep(autoInvite.Value ? 1 : 0);
+                    ReInviteSlider.GetComponentInChildren<InteractionSlider>().stepCount = 3;
+                    ReInviteSlider.GetComponentInChildren<InteractionSlider>().SetStep((int)reInvite.Value);
                     UnityAction<int> reInviteStepReachedAction = DelegateSupport.ConvertDelegate<UnityAction<int>>(OnReInviteStep);
                     ReInviteSlider.GetComponentInChildren<InteractionSlider>().onStepReached.AddListener(reInviteStepReachedAction);
                     ReInviteSlider.transform.localRotation = Quaternion.Euler(90, 0, 0);
-                    ReInviteSlider.transform.localPosition = new(0.0899f, -0.0585f, 0);
+                    ReInviteSlider.transform.localPosition = new(0.1599f, -0.0985f, 0);
+                    ReInviteSlider.transform.GetChild(7).localPosition = new(-0.2345f, 0, 0);
+                    ReInviteSlider.transform.GetChild(3).localPosition = new(-0.2303f, 0, 0);
+                    GameObject.Instantiate(ReInviteSlider.transform.GetChild(9).gameObject, ReInviteSlider.transform).transform.localPosition =
+                        new(-0.232f, 0, 0);
 
                     optionsSlab.transform.position = new(14.0953f, 1.6722f, -0.4294f);
 
@@ -264,7 +283,7 @@ namespace AutomaticInviter
                     
                     closeButton.GetComponentInChildren<InteractionButton>().onPressed.AddListener(new System.Action(() =>
                     {
-                        if (Time.time - optionsOpened < 0.25f)
+                        if (Time.time - optionsOpened >= 0.25f)
                             optionsSlab.SetActive(false);
                     }));
                     
@@ -277,7 +296,7 @@ namespace AutomaticInviter
                 GameObject HostPanel = GameObjects.Gym.INTERACTABLES.Parkboard.RotatingScreen.HostPanel.GetGameObject();
                 GameObject DoorPilicy = HostPanel.transform.GetChild(1).gameObject;
                 GameObject JoinInviteSetting = GameObject.Instantiate(DoorPilicy, DoorPilicy.transform.parent, true);
-                JoinInviteSetting.name = "AutoInvite Pilicy"; // TODO: Call this something better
+                JoinInviteSetting.name = "AutoInvite Settings";
 
                 Vector3 pos = DoorPilicy.transform.position;
                 Quaternion rot = DoorPilicy.transform.rotation;
@@ -304,8 +323,8 @@ namespace AutomaticInviter
                     optionsSlab.SetActive(true);
                     optionsOpened = Time.time;
                     
-                    optionsSlab.transform.GetChild(1).GetComponentInChildren<InteractionSlider>().SetStep(autoInvite.Value ? 1 : 0);
-                    optionsSlab.transform.GetChild(2).GetComponentInChildren<InteractionSlider>().SetStep(reInvite.Value ? 1 : 0);
+                    optionsSlab.transform.GetChild(1).GetComponentInChildren<InteractionSlider>().SetStep((int)autoInvite.Value);
+                    optionsSlab.transform.GetChild(2).GetComponentInChildren<InteractionSlider>().SetStep((int)reInvite.Value);
                 }));
                 
                 HostPanel.transform.position += new Vector3(0, 0.1f, 0);
@@ -378,7 +397,7 @@ namespace AutomaticInviter
                 return;
             }
 
-            if (autoInvite.Value)
+            if ((int)autoInvite.Value == 1 && !PhotonNetwork.CurrentRoom.isVisible || (int)autoInvite.Value == 2)
             {
                 loggerInstance.Msg("Inviting people...");
                 if (usernameList.Length >= 1)
@@ -593,6 +612,7 @@ namespace AutomaticInviter
                 else
                 {
                     loggerInstance.Error("Users cannot be invited in scene \"" + currentScene + '"');
+                    inviteListByCodeCoroutine = null;
                     yield break;
                 }
                 if (optionsObject == null)
@@ -627,6 +647,11 @@ namespace AutomaticInviter
                 yield break;
             }
             FindUser findUser = friendScreen.GetComponent<FindUser>();
+            
+            for (int i = 1; i <= 8; i++) // Clear the code in case numbers are already there
+            {
+                findUser.OnBackspacePressed();
+            }
 
             foreach (string code in codes)
             {
@@ -638,7 +663,12 @@ namespace AutomaticInviter
                     {
                         InvitePerson(userData, optionsPage);
                     }
-                    
+                    continue;
+                }
+
+                if (code.Replace("-", "").Replace(" ", "").Length != findUser.requiredNumberAmount)
+                {
+                    loggerInstance.Warning($"Friend code (PlayerID) {code} does not have {findUser.requiredNumberAmount} digits! Skipping.");
                     continue;
                 }
                 loggerInstance.Msg($"Finding player with friend code (Player ID): {code}");
@@ -669,12 +699,14 @@ namespace AutomaticInviter
             if (count >= 5000)
             {
                 loggerInstance.Warning("Search for user timed out");
+                waitingCoroutine = null;
                 yield break;
             }
 
             if (Calls.Players.GetAllPlayers().ToArray().Where(player => player.Data.GeneralData.PlayFabMasterId == playerTag.UserData.playFabMasterId).Count() != 0)
             {
                 loggerInstance.Msg($"User with code {code} is already in the park. Skipping them.");
+                waitingCoroutine = null;
                 yield break;
             }
 
@@ -683,6 +715,7 @@ namespace AutomaticInviter
             options.Initialize(playerTag.UserData, false);
             loggerInstance.Msg($"Inviting player with friend code (Player ID): {code}");
             InvitePerson(playerTag.UserData, options);
+            waitingCoroutine = null;
             yield break;
         }
     }
@@ -737,12 +770,12 @@ namespace AutomaticInviter
         }
     }
     
-    [HarmonyPatch(typeof(ParkInstance), nameof(ParkInstance.OnPlayerLeftRoom))] // TODO: Add option to reinvite / autoinvite on party leave / join
+    [HarmonyPatch(typeof(ParkInstance), nameof(ParkInstance.OnPlayerLeftRoom))]
     public class PlayerLeavePatch
     {
         public static void Postfix(Il2CppPhoton.Realtime.Player otherPlayer)
         {
-            if (!Core.reInvite.Value || !Calls.Players.IsHost()) return; // We don't care.
+            if (!((int)Core.reInvite.Value == 1 && !PhotonNetwork.CurrentRoom.isVisible || (int)Core.reInvite.Value == 2) || !Calls.Players.IsHost()) return; // We don't care.
             
             UserData userData = UserDataManager.FetchUserData(otherPlayer.UserId);
             Core.loggerInstance.Msg(userData.publicName + $"({otherPlayer.UserId}) left the park. Reinviting them.");
